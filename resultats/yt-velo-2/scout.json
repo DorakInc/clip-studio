@@ -1,0 +1,23 @@
+{
+  "createdAt": "2026-12-12T22:08:08.977Z",
+  "queries": [
+    "gros saut de vélo",
+    "big bike jump fail",
+    "mtb huge drop"
+  ],
+  "errors": [
+    "ytL4OVq5a5cAY : yt-dlp a échoué (1) :\nERROR: [youtube] L4OVq5a5cAY: Video unavailable. This content isn’t available.\n",
+    "ytO5GUUeAV_g8 : yt-dlp a échoué (1) :\nERROR: [youtube] O5GUUeAV_g8: Video unavailable. This content isn’t available.\n",
+    "yt1Bn79mPcBiE : yt-dlp a échoué (1) :\nERROR: [youtube] 1Bn79mPcBiE: Video unavailable. This content isn’t available.\n",
+    "ytLq9aIJEn1m4 : yt-dlp a échoué (1) :\nERROR: [youtube] Lq9aIJEn1m4: Video unavailable. This content isn’t available.\n",
+    "ytg1jhJTyNDUA : yt-dlp a échoué (1) :\nERROR: [youtube] g1jhJTyNDUA: Video unavailable. This content isn’t available.\n",
+    "yt8SI2Ce6g1n4 : yt-dlp a échoué (1) :\nERROR: [youtube] 8SI2Ce6g1n4: Video unavailable. This content isn’t available.\n",
+    "ytDlvRUP6_8rg : yt-dlp a échoué (1) :\nERROR: [youtube] DlvRUP6_8rg: Video unavailable. This content isn’t available.\n",
+    "ytJsRDuM_Doy8 : yt-dlp a échoué (1) :\nERROR: [youtube] JsRDuM_Doy8: Video unavailable. This content isn’t available.\n",
+    "ytjz8Dx_YNEao : yt-dlp a échoué (1) :\nERROR: [youtube] jz8Dx_YNEao: Video unavailable. This content isn’t available.\n",
+    "ytmXmVX2DBtYs : yt-dlp a échoué (1) :\nERROR: [youtube] mXmVX2DBtYs: Video unavailable. This content isn’t available.\n",
+    "ytY4JIi1LzBF0 : yt-dlp a échoué (1) :\nERROR: [youtube] Y4JIi1LzBF0: Video unavailable. This content isn’t available.\n",
+    "ytVTBeSrD5hDI : yt-dlp a échoué (1) :\nERROR: [youtube] VTBeSrD5hDI: Video unavailable. This content isn’t available.\n"
+  ],
+  "results": []
+}
