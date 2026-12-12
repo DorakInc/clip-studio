@@ -176,26 +176,47 @@ async function motionCurve(file) {
   return pts;
 }
 
-function analyse(curve, dur, wantDur = GUIDE.defDur) {
+// Changements de plan (coupes franches) détectés par ffmpeg.
+async function sceneCuts(file) {
+  const out = await run("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-an", "-vf", "fps=10,scale=320:-2,scdet=t=7", "-f", "null", "-"]);
+  return [...out.matchAll(/lavfi\.scd\.time: ([\d.]+)/g)].map((m) => +m[1]);
+}
+
+// Trouve le moment fort, en restant dans un seul plan : un mème marche avec une action continue,
+// pas avec un montage de plusieurs plans.
+function analyse(curve, dur, wantDur = GUIDE.defDur, sceneTimes = []) {
   if (curve.length < 5) return null;
   const v = curve.map((p) => p.v);
   // Une coupe de montage = un pic isolé sur une seule image : on l'enlève.
-  const cuts = [];
+  const cuts = new Set(sceneTimes.map((t) => round(t, 1)));
   for (let i = 1; i < v.length - 1; i++) {
     const around = (v[i - 1] + v[i + 1]) / 2;
-    if (v[i] > 12 && v[i] > 4 * (around + 0.5)) { cuts.push(round(curve[i].t, 1)); v[i] = around; }
+    if (v[i] > 12 && v[i] > 4 * (around + 0.5)) cuts.add(round(curve[i].t, 1));
   }
+  const cutList = [...cuts].sort((a, b) => a - b);
+  // On efface le mouvement autour de chaque coupe (fondus compris).
+  curve.forEach((p, i) => { if (cutList.some((c) => Math.abs(p.t - c) <= 0.35)) v[i] = 0; });
   // Lissage sur 0,5 s.
   const s = v.map((_, i) => { let a = 0, n = 0; for (let j = i - 2; j <= i + 2; j++) if (v[j] != null) { a += v[j]; n++; } return a / n; });
   const sorted = [...s].sort((a, b) => a - b), median = sorted[Math.floor(sorted.length / 2)];
   let ip = 0; s.forEach((x, i) => { if (x > s[ip]) ip = i; });
   const peak = s[ip], tPeak = curve[ip].t;
+  // Le plan qui contient le moment fort.
+  const bounds = [0, ...cutList.filter((c) => c > 0.2 && c < dur - 0.2), dur];
+  let shotStart = 0, shotEnd = dur;
+  for (let i = 0; i < bounds.length - 1; i++) if (tPeak >= bounds[i] && tPeak <= bounds[i + 1]) { shotStart = bounds[i]; shotEnd = bounds[i + 1]; }
   const d = clamp(Math.min(wantDur, dur), Math.min(GUIDE.minDur, dur), GUIDE.maxDur);
-  const start = clamp(tPeak - GUIDE.peakAt, 0, Math.max(0, dur - d));
+  // Début : moment fort vers 3 s, sans sortir du plan si possible, puis sans sortir du fichier.
+  let start = clamp(tPeak - GUIDE.peakAt, shotStart, Math.max(shotStart, shotEnd - d));
+  start = clamp(start, 0, Math.max(0, dur - d));
+  const cutsIn = cutList.filter((c) => c > start + 0.2 && c < start + d - 0.2);
   // Score : à quel point le moment fort ressort du reste (une action), et son intensité.
-  const score = round((peak - median) * 2 + peak * 0.5, 1);
-  return { score, peak: round(peak, 1), calm: round(median, 1), tPeak: round(tPeak, 1), start: round(start, 1), dur: round(d, 1),
-    peakInClip: round(tPeak - start, 1), cuts };
+  // Chaque coupe dans la vidéo finale le divise, et un plan trop court pour le format aussi.
+  let score = (peak - median) * 2 + peak * 0.5;
+  score *= 0.5 ** cutsIn.length;
+  if (dur < GUIDE.minDur) score *= 0.6;
+  return { score: round(score, 1), peak: round(peak, 1), calm: round(median, 1), tPeak: round(tPeak, 1), start: round(start, 1),
+    dur: round(d, 1), peakInClip: round(tPeak - start, 1), shot: [round(shotStart, 1), round(shotEnd, 1)], cuts: cutList, cutsInClip: cutsIn.length };
 }
 
 async function contactSheet(file, start, dur, out, font) {
@@ -256,7 +277,7 @@ async function scout(opts) {
   for (const [i, c] of cands.entries()) {
     try {
       const f = await download(c.sd, path.join(cache, c.id + "-sd.mp4"));
-      const a = analyse(await motionCurve(f), c.dur);
+      const a = analyse(await motionCurve(f), c.dur, GUIDE.defDur, await sceneCuts(f));
       if (!a) continue;
       const sheet = `planche-${c.id}.jpg`;
       await contactSheet(f, a.start, a.dur, path.join(outDir, sheet), font);
@@ -272,7 +293,7 @@ async function scout(opts) {
     "`node tools/clip.mjs render --id <id> --start <début> --dur <durée> --text \"...\"`", "",
     ...results.map((r, i) => `## ${i + 1}. ${r.id} : score ${r.score}\n\n« ${r.query} », ${r.source} (${r.credit}), ${r.w}x${r.h}, ${r.srcDur}s. ` +
       `Moment fort à ${r.tPeak}s; coupe proposée : début ${r.start}s, durée ${r.dur}s (moment fort à ${r.peakInClip}s du clip).` +
-      `${r.cuts.length ? ` Coupes de montage à ${r.cuts.join(", ")}s.` : ""}\n\n![${r.id}](${r.sheet})\n`)].join("\n");
+      `${r.cutsInClip ? ` ⚠ ${r.cutsInClip} changement(s) de plan dans la coupe.` : ""}\n\n![${r.id}](${r.sheet})\n`)].join("\n");
   fs.writeFileSync(path.join(outDir, "README.md"), md);
   log(`→ ${path.join(outDir, "README.md")}`);
   return report;
@@ -295,7 +316,7 @@ async function render(opts) {
 
   let start = opts.start != null ? +opts.start : null, dur = opts.dur != null ? +opts.dur : null;
   if (start == null) { // pas de coupe donnée : on cherche le moment fort nous-mêmes
-    const a = analyse(await motionCurve(input), info.dur, dur || GUIDE.defDur);
+    const a = analyse(await motionCurve(input), info.dur, dur || GUIDE.defDur, await sceneCuts(input));
     if (a) { start = a.start; dur = dur || a.dur; log(`Moment fort détecté à ${a.tPeak}s → début ${a.start}s`); }
   }
   start = clamp(start || 0, 0, Math.max(0, info.dur - 1));
@@ -394,7 +415,7 @@ try {
   if (cmd === "scout") res = await scout(opts);
   else if (cmd === "render") res = await render(opts);
   else if (cmd === "request") res = await request(opts._[0], opts.out);
-  else if (cmd === "analyse") { const i = await probe(opts.file); res = analyse(await motionCurve(opts.file), i.dur, +(opts.dur || GUIDE.defDur)); }
+  else if (cmd === "analyse") { const i = await probe(opts.file); res = analyse(await motionCurve(opts.file), i.dur, +(opts.dur || GUIDE.defDur), await sceneCuts(opts.file)); }
   else { console.log(HELP); process.exit(cmd ? 1 : 0); }
   console.log(JSON.stringify(res, null, 2));
 } catch (e) {
