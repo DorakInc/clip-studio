@@ -25,3 +25,37 @@ Il faudra un petit serveur (Node) qui garde les clés secrètes et appelle :
 - Instagram Graph API (compte Créateur ou Business relié à une page Facebook, app Meta)
 
 Les vidéos Pexels et Pixabay sont libres d'utilisation, mais mentionner le créateur est apprécié.
+
+## Outil de clips (ligne de commande)
+
+`tools/clip.mjs` fabrique les mèmes sans navigateur et sans service payant. Il suffit de Node 18+ et de ffmpeg.
+Il suit le guide : 1080x1920, 7 à 12 s, une phrase de 70 à 100 caractères en haut du début à la fin, et le moment fort vers 3 s.
+
+La méthode : on part d'un clip où il se passe vraiment quelque chose, puis on écrit la phrase qui colle.
+
+1. **Repérage** : cherche des actions (pas des sujets), mesure le mouvement image par image et trouve le moment fort de chaque clip.
+   ```
+   node tools/clip.mjs scout --q "dog jumping" --q "skateboard fall"
+   ```
+   Résultat dans `out/scout-…/` : `README.md` classé du clip le plus mouvementé au plus calme, avec une planche de 8 images autour du moment fort pour chaque clip.
+2. **Fabrication** : avec l'identifiant choisi et la phrase écrite d'après la planche.
+   ```
+   node tools/clip.mjs render --id px123456 --start 4.2 --dur 9 --text "moi qui …"
+   ```
+   Sans `--start`, l'outil coupe lui-même autour du moment fort. `--style bande` (défaut : fond blanc, texte noir au-dessus du clip) ou `--style plein` (plein écran, texte blanc à contour). `--file ma-video.mp4` marche aussi.
+
+Clés : variables d'environnement `PIXABAY_API_KEY` et/ou `PEXELS_API_KEY`. Une seule suffit (Pexels ne donne plus de nouvelles clés en ce moment; Pixabay marche seul).
+
+### Dans GitHub, sans ordi
+
+Le workflow `.github/workflows/clips.yml` fait la même chose sur les serveurs de GitHub :
+
+- Ajoute les secrets `PEXELS_API_KEY` (et `PIXABAY_API_KEY` si tu veux) dans Settings > Secrets and variables > Actions.
+- Un fichier JSON déposé dans `demandes/` sur la branche `clips` lance le travail. Les résultats (planches, MP4) arrivent dans `resultats/<nom>/` sur la même branche. Exemple :
+  ```json
+  { "mode": "scout", "q": ["dog jumping", "person slipping on ice"] }
+  { "mode": "render", "id": "px123456", "start": 4.2, "dur": 9, "text": "moi qui …", "name": "chien-glace" }
+  ```
+- Ou à la main : onglet Actions > « Fabriquer des clips » > Run workflow.
+
+La publication sur TikTok et Instagram reste manuelle (ou passe par Windsor.ai avec ton accord), et le son tendance s'ajoute dans l'app.
