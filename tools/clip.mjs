@@ -126,7 +126,8 @@ const SOURCES = {
     key: () => process.env.PIXABAY_API_KEY,
     map(v) {
       const V = v.videos, pick = (...ks) => ks.map((k) => V[k]).find((f) => f?.url);
-      const hd = pick("large", "medium", "small"), sd = pick("small", "tiny", "medium");
+      // medium = 1080p; large peut être du 4K, trop lourd.
+      const hd = pick("medium", "large", "small"), sd = pick("small", "tiny", "medium");
       return { id: "pb" + v.id, source: "Pixabay", dur: v.duration, w: hd.width, h: hd.height, sd: sd.url, hd: hd.url,
         credit: v.user || "", page: v.pageURL };
     },

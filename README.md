@@ -44,7 +44,7 @@ La méthode : on part d'un clip où il se passe vraiment quelque chose, puis on 
    ```
    Sans `--start`, l'outil coupe lui-même autour du moment fort. `--style bande` (défaut : fond blanc, texte noir au-dessus du clip) ou `--style plein` (plein écran, texte blanc à contour). `--file ma-video.mp4` marche aussi.
 
-Clés : variables d'environnement `PEXELS_API_KEY` et/ou `PIXABAY_API_KEY`.
+Clés : variables d'environnement `PIXABAY_API_KEY` et/ou `PEXELS_API_KEY`. Une seule suffit (Pexels ne donne plus de nouvelles clés en ce moment; Pixabay marche seul).
 
 ### Dans GitHub, sans ordi
 
