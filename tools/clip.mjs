@@ -232,7 +232,7 @@ async function contactSheet(file, start, dur, out, font) {
 // Largeur approximative d'un caractère (en fraction de la taille de police) pour couper les lignes.
 function charW(c, condensed) {
   let w;
-  if (" ".includes(c)) w = 0.28;
+  if (" \u00a0".includes(c)) w = 0.28;
   else if ("iljtfrI.,;:'!|’".includes(c)) w = 0.3;
   else if ("mwMW@".includes(c)) w = 0.88;
   else if (/[A-ZÀ-ÖØ-Þ0-9]/.test(c)) w = 0.7;
@@ -240,7 +240,9 @@ function charW(c, condensed) {
   return condensed ? w * 0.72 : w;
 }
 function wrap(text, size, maxW, condensed) {
-  const words = text.trim().split(/\s+/), lines = [];
+  // Espaces insécables du français : « reste collé au mot qui suit, » ? ! : ; au mot qui précède.
+  const t0 = text.trim().replace(/«\s+/g, "«\u00a0").replace(/\s+([»?!:;])/g, "\u00a0$1");
+  const words = t0.split(/[ \t\n]+/), lines = [];
   let cur = "";
   const width = (s) => [...s].reduce((a, c) => a + charW(c, condensed) * size, 0);
   for (const w of words) {
