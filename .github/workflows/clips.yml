@@ -1,0 +1,154 @@
+# Fabrique les clips dans GitHub (Claude n'a pas besoin d'un ordi).
+#
+# Deux façons de lancer :
+#  1. Ajouter un fichier JSON dans demandes/ sur la branche « clips » (c'est ce que Claude fait).
+#     Les résultats arrivent dans resultats/<nom-du-fichier>/ sur la même branche.
+#  2. Onglet Actions > « Fabriquer des clips » > Run workflow (à la main).
+#
+# Secrets à ajouter (Settings > Secrets and variables > Actions) : PEXELS_API_KEY et/ou PIXABAY_API_KEY.
+name: Fabriquer des clips
+
+on:
+  push:
+    branches: [clips]
+    paths: ["demandes/**.json"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "scout (chercher des clips d'action) ou render (fabriquer le mème)"
+        type: choice
+        options: [scout, render]
+        default: scout
+      q:
+        description: "scout : recherches d'action, séparées par des virgules (ex. dog jumping, skateboard fall)"
+        default: ""
+      id:
+        description: "render : identifiant du clip (px… ou pb…), vu dans le repérage"
+        default: ""
+      text:
+        description: "render : la phrase (70 à 100 caractères)"
+        default: ""
+      start:
+        description: "render : début de la coupe en secondes (vide = moment fort détecté)"
+        default: ""
+      dur:
+        description: "render : durée (7 à 12 s)"
+        default: "9"
+      style:
+        description: "render : bande (fond blanc, texte noir) ou plein (plein écran, texte contour)"
+        type: choice
+        options: [bande, plein]
+        default: bande
+
+permissions:
+  contents: write
+
+concurrency:
+  group: clips
+  cancel-in-progress: false
+
+jobs:
+  clips:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+      PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+    steps:
+      - name: Code de l'outil (branche main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: app
+
+      - name: Branche des demandes et résultats
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || 'clips' }}
+          path: data
+          fetch-depth: 0
+        continue-on-error: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: ffmpeg et polices
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-liberation2 > /dev/null
+          mkdir -p app/tools/fonts
+          curl -fsSL -o app/tools/fonts/Anton-Regular.ttf \
+            https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf || true
+
+      - name: Trouver les demandes
+        id: find
+        run: |
+          mkdir -p data
+          cd data
+          if [ "${{ github.event_name }}" = "push" ]; then
+            BEFORE="${{ github.event.before }}"
+            if git cat-file -e "$BEFORE" 2>/dev/null; then
+              git diff --name-only --diff-filter=AM "$BEFORE" "${{ github.sha }}" -- 'demandes/*.json' > ../liste.txt
+            else
+              git show --name-only --diff-filter=AM --format= "${{ github.sha }}" -- 'demandes/*.json' > ../liste.txt
+            fi
+          else
+            mkdir -p demandes
+            NAME="manuel-$(date -u +%Y%m%d-%H%M%S)"
+            node -e '
+              const i = JSON.parse(process.env.INPUTS);
+              const r = { mode: i.mode };
+              if (i.mode === "scout") r.q = i.q;
+              else Object.assign(r, { id: i.id, text: i.text, dur: +i.dur || 9, style: i.style, name: i.text.slice(0, 40) },
+                i.start !== "" ? { start: +i.start } : {});
+              require("fs").writeFileSync(process.argv[1], JSON.stringify(r, null, 2));
+            ' "demandes/$NAME.json"
+            echo "demandes/$NAME.json" > ../liste.txt
+          fi
+          cat ../liste.txt
+        env:
+          INPUTS: ${{ toJSON(github.event.inputs) }}
+
+      - name: Fabriquer
+        run: |
+          cd data
+          FAIL=0
+          while read -r f; do
+            [ -z "$f" ] && continue
+            n=$(basename "$f" .json)
+            echo "::group::$f"
+            node ../app/tools/clip.mjs request "$f" --out "resultats/$n" || FAIL=1
+            echo "::endgroup::"
+            if [ -f "resultats/$n/README.md" ]; then cat "resultats/$n/README.md" >> "$GITHUB_STEP_SUMMARY"; fi
+            for j in resultats/$n/*.json; do [ -f "$j" ] && { echo '```json'; cat "$j"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; done
+          done < ../liste.txt
+          echo "FAIL=$FAIL" >> "$GITHUB_ENV"
+
+      - name: Enregistrer les résultats sur la branche clips
+        if: always()
+        run: |
+          cd data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse --verify -q HEAD > /dev/null; then
+            git init -q . && git checkout -q --orphan clips
+          fi
+          git config --unset-all http.https://github.com/.extraheader || true
+          git remote remove origin 2>/dev/null || true
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git add -A demandes resultats 2>/dev/null || true
+          git diff --cached --quiet && exit 0
+          git commit -qm "Résultats des clips"
+          git push -q origin HEAD:clips
+
+      - name: Fichiers à télécharger
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clips
+          path: data/resultats/
+          if-no-files-found: ignore
+
+      - name: Statut
+        run: exit $FAIL
