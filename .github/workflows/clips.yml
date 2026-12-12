@@ -5,7 +5,8 @@
 #     Les résultats arrivent dans resultats/<nom-du-fichier>/ sur la même branche.
 #  2. Onglet Actions > « Fabriquer des clips » > Run workflow (à la main).
 #
-# Secrets à ajouter (Settings > Secrets and variables > Actions) : PEXELS_API_KEY et/ou PIXABAY_API_KEY.
+# Secrets à ajouter (Settings > Secrets and variables > Actions) : PIXABAY_API_KEY et/ou PEXELS_API_KEY.
+# YouTube (vidéos Creative Commons seulement) : rien à ajouter; YT_COOKIES (cookies au format Netscape) seulement si YouTube bloque.
 name: Fabriquer des clips
 
 on:
@@ -58,7 +59,7 @@ jobs:
       - name: Code de l'outil (branche main)
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: claude/project-thread-dz8w6a  # TEMPORAIRE : essai YouTube avant fusion
           path: app
 
       - name: Branche des demandes et résultats
@@ -72,6 +73,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: yt-dlp (YouTube, Creative Commons seulement)
+        run: |
+          python3 -m pip install -q -U "yt-dlp[default]"
+          yt-dlp --version
+          if [ -n "$YT_COOKIES" ]; then printf '%s\n' "$YT_COOKIES" > "$RUNNER_TEMP/yt-cookies.txt"; echo "YT_COOKIES_FILE=$RUNNER_TEMP/yt-cookies.txt" >> "$GITHUB_ENV"; fi
+        env:
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
 
       - name: ffmpeg et polices
         run: |
