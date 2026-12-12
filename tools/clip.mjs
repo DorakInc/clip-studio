@@ -317,7 +317,8 @@ async function scout(opts) {
   fs.mkdirSync(outDir, { recursive: true }); fs.mkdirSync(cache, { recursive: true });
   const font = findFont("bande");
 
-  const seen = new Set(), cands = [];
+  const seen = new Set(), cands = [], errors = [];
+  const fail = (msg) => { errors.push(msg.slice(0, 600)); log("! " + msg); };
   for (const q of queries) {
     for (const name of names) {
       try {
@@ -325,7 +326,7 @@ async function scout(opts) {
           : (await SOURCES[name].search(q, n)).filter((v) => v.sd && v.dur >= 5 && v.dur <= 60);
         let taken = 0;
         for (const v of vids) if (!seen.has(v.id) && taken < n) { seen.add(v.id); cands.push({ ...v, query: q }); taken++; }
-      } catch (e) { log(`! ${name} « ${q} » : ${e.message}`); }
+      } catch (e) { fail(`${name} « ${q} » : ${e.message}`); }
     }
   }
   log(`${cands.length} clips à analyser…`);
@@ -346,10 +347,10 @@ async function scout(opts) {
         results.push({ ...c, srcDur: c.dur, ...m, cuts: a.cuts, sheet, moment: a.moments.length > 1 ? k + 1 : undefined });
         log(`[${i + 1}/${cands.length}] ${key} « ${c.query} » score ${m.score} (moment fort à ${m.tPeak}s)`);
       }
-    } catch (e) { log(`! ${c.id} : ${e.message}`); }
+    } catch (e) { fail(`${c.id} : ${e.message}`); }
   }
   results.sort((a, b) => b.score - a.score);
-  const report = { createdAt: new Date().toISOString(), queries, results: results.map(({ sd, hd, ...r }) => r) };
+  const report = { createdAt: new Date().toISOString(), queries, errors, results: results.map(({ sd, hd, ...r }) => r) };
   fs.writeFileSync(path.join(outDir, "scout.json"), JSON.stringify(report, null, 2));
   const md = [`# Repérage : ${queries.join(", ")}`, "",
     "Classés du plus d'action au plus calme. Regarde la planche, écris la phrase qui colle à ce qui s'y passe, puis :", "",
