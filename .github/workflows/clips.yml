@@ -59,7 +59,7 @@ jobs:
       - name: Code de l'outil (branche main)
         uses: actions/checkout@v4
         with:
-          ref: claude/project-thread-dz8w6a  # TEMPORAIRE : essai YouTube avant fusion
+          ref: main
           path: app
 
       - name: Branche des demandes et résultats
