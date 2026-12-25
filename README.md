@@ -44,6 +44,14 @@ La méthode : on part d'un clip où il se passe vraiment quelque chose, puis on 
    ```
    Sans `--start`, l'outil coupe lui-même autour du moment fort. `--style bande` (défaut : fond blanc, texte noir au-dessus du clip) ou `--style plein` (plein écran, texte blanc à contour). `--file ma-video.mp4` marche aussi.
 
+3. **Deux langues et montage piquant** :
+   ```
+   node tools/clip.mjs render --id ytXXXX --start 4 --dur 9 --piquant --peak 8.2 --fx 0.6 --fy 0.5 \
+     --text "moi quand …" --text-en "me when …" --out memes/velo.mp4
+   ```
+   Donne `velo-fr.mp4` et `velo-en.mp4`. `--peak` est la seconde du moment fort dans la source, `--fx`/`--fy` la position du sujet dans l'image (0 à 1).
+   Effets (`--effets`) : `ralenti` juste avant, puis `zoom` sec, `secousse`, `flash` et, au choix, `arret` (arrêt sur image en noir et blanc). Son (`--son`) : `boom`, `ding`, `pop` ou `aucun`, tous fabriqués par ffmpeg, donc sans droits d'auteur.
+
 Clés : variables d'environnement `PIXABAY_API_KEY` et/ou `PEXELS_API_KEY`. Une seule suffit (Pexels ne donne plus de nouvelles clés en ce moment; Pixabay marche seul).
 
 ### Dans GitHub, sans ordi

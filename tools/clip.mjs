@@ -363,7 +363,80 @@ async function scout(opts) {
   return report;
 }
 
+/* ---------------- montage « piquant » ---------------- */
+
+// Sons fabriqués par ffmpeg (aucun fichier, aucun droit d'auteur).
+const SONS = {
+  boom: "aevalsrc='0.95*sin(2*PI*(48*t+5*(1-exp(-14*t))))*exp(-3.2*t)+0.35*(random(0)*2-1)*exp(-45*t)':s=44100:d=1.4",
+  ding: "aevalsrc='0.45*(sin(2*PI*1318*t)+0.5*sin(2*PI*2637*t)+0.25*sin(2*PI*3951*t))*exp(-4*t)':s=44100:d=1.3",
+  pop: "aevalsrc='0.8*sin(2*PI*(260*t+16*(1-exp(-30*t))))*exp(-22*t)':s=44100:d=0.4",
+};
+const EFFETS = ["ralenti", "zoom", "secousse", "flash", "arret"];
+
+// Monte le clip autour du moment fort : ralenti juste avant, puis zoom sec, secousse, flash et son à l'impact.
+// peak = seconde du moment fort dans la source; fx, fy = position du sujet dans l'image source (0 à 1).
+async function piquant(input, info, { start, dur, peak, ratio, w, h, fx, fy, cadre, effets, son, out }) {
+  const on = (e) => effets.includes(e);
+  const P = peak - start;
+  if (P < 0.8 || P > dur - 0.5) throw new Error(`Le moment fort (${peak}s) doit tomber dans la coupe, entre ${round(start + 0.8)}s et ${round(start + dur - 0.5)}s.`);
+  // Recadrage dans la source, puis position du sujet dans ce cadre.
+  const cw = Math.min(info.w, info.h * ratio), ch = Math.min(info.h, info.w / ratio);
+  const x0 = clamp(cadre * info.w - cw / 2, 0, info.w - cw), y0 = (info.h - ch) / 2;
+  const sx = clamp((fx * info.w - x0) / cw, 0, 1), sy = clamp((fy * info.h - y0) / ch, 0, 1);
+
+  const slow = on("ralenti") ? 0.6 : 0, hold = on("arret") ? 0.8 : 0;   // secondes de source au ralenti, secondes d'arrêt sur image
+  const hit = P + slow, total = dur + slow + hold, back = hit + hold + 0.7;
+  const F = [], vs = [], as = [];
+  const parts = [[0, P - slow, 1], ...(slow ? [[P - slow, P, 0.5]] : []), [P, dur, 1]];
+  const n = parts.length;
+  F.push(`[0:v]crop=${Math.floor(cw)}:${Math.floor(ch)}:${Math.floor(x0)}:${Math.floor(y0)},scale=${w * 2}:${h * 2},setsar=1,fps=${FPS},split=${n}${parts.map((_, i) => `[s${i}]`).join("")}`);
+  F.push(`[${info.audio ? "0:a" : "1:a"}]aresample=44100,aformat=channel_layouts=stereo,asplit=${n}${parts.map((_, i) => `[t${i}]`).join("")}`);
+  parts.forEach(([a, b, speed], i) => {
+    const last = i === n - 1;
+    // Arrêt sur image : la première image du dernier morceau reste figée.
+    const freeze = last && hold ? `,tpad=start_duration=${hold}:start_mode=clone` : "";
+    F.push(`[s${i}]trim=${a}:${b},setpts=(PTS-STARTPTS)/${speed},fps=${FPS}${freeze}[v${i}]`);
+    F.push(`[t${i}]atrim=${a}:${b},asetpts=PTS-STARTPTS${speed !== 1 ? `,atempo=${speed}` : ""}${last && hold ? `,adelay=${hold * 1000}:all=1` : ""}[a${i}]`);
+    vs.push(`[v${i}]`); as.push(`[a${i}]`);
+  });
+  F.push(`${vs.join("")}concat=n=${n}:v=1:a=0[vc]`, `${as.join("")}concat=n=${n}:v=0:a=1[ac]`);
+  const T = `(on/${FPS})`;
+  const z = on("zoom")
+    ? `if(lt(${T},${P - slow}),1,if(lt(${T},${hit}),1+0.12*(${T}-${P - slow})/${Math.max(slow * 2, 0.01)},if(lt(${T},${back}),1.12+0.33*min(1,(${T}-${hit})/0.1),max(1,1.45-0.45*(${T}-${back})/0.35))))`
+    : on("secousse") ? `if(between(${T},${hit},${back}),1.08,1)` : "1";
+  const shake = (f) => on("secousse") ? `+if(gte(${T},${hit}),iw*0.022*sin(${f}*(${T}-${hit}))*exp(-6*(${T}-${hit})),0)` : "";
+  const post = [
+    on("arret") ? `hue=s=0:enable='between(t,${hit},${hit + hold})'` : "",
+    on("flash") ? `drawbox=c=white@0.75:t=fill:enable='between(t,${hit},${hit + 0.06})'` : "",
+  ].filter(Boolean).map((f) => "," + f).join("");
+  F.push(`[vc]zoompan=z='${z}':d=1:x='clip(iw*${round(sx, 3)}-iw/zoom/2${shake(75)},0,iw-iw/zoom)':y='clip(ih*${round(sy, 3)}-ih/zoom/2${shake(93)},0,ih-ih/zoom)':s=${w}x${h}:fps=${FPS}${post},format=yuv420p[v]`);
+  if (son !== "aucun") {
+    const ms = Math.round(hit * 1000);
+    F.push(`${SONS[son]},aformat=channel_layouts=stereo,adelay=${ms}:all=1[hit]`);
+    // Souffle qui monte jusqu'à l'impact.
+    F.push(`anoisesrc=c=pink:r=44100:d=0.7:a=0.5:seed=7,bandpass=f=900:w=900,afade=t=in:d=0.65:curve=exp,afade=t=out:st=0.65:d=0.05,aformat=channel_layouts=stereo,adelay=${Math.max(0, ms - 700)}:all=1[wh]`);
+    F.push(`[ac]volume=0.7[orig];[orig][wh][hit]amix=inputs=3:duration=first:normalize=0,alimiter=limit=0.9[a]`);
+  } else F.push("[ac]anull[a]");
+  const args = ["-hide_banner", "-y", "-ss", String(start), "-t", String(dur), "-i", input];
+  if (!info.audio) args.push("-f", "lavfi", "-t", String(dur), "-i", "anullsrc=r=44100:cl=stereo");
+  args.push("-filter_complex", F.join(";"), "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12",
+    "-c:a", "aac", "-b:a", "256k", "-t", String(round(total, 3)), out);
+  await run("ffmpeg", args);
+  return { file: out, dur: total, hit };
+}
+
+// Fabrique un mème, en une ou deux langues : --text (français) et --text-en (anglais) donnent <nom>-fr.mp4 et <nom>-en.mp4.
 async function render(opts) {
+  const en = String(opts["text-en"] || opts.textEn || "").trim();
+  if (!en) return renderOne(opts);
+  if (!String(opts.text || "").trim()) throw new Error("--text (français) est obligatoire avec --text-en.");
+  const base = (opts.out || path.join("out", slug(opts.text) + ".mp4")).replace(/\.mp4$/i, "");
+  const shared = {}; // le montage est fait une seule fois pour les deux langues
+  return [await renderOne({ ...opts, lang: "fr", out: base + "-fr.mp4" }, shared),
+    await renderOne({ ...opts, text: en, lang: "en", out: base + "-en.mp4" }, shared)];
+}
+
+async function renderOne(opts, shared = {}) {
   const text = String(opts.text || "").trim();
   if (!text) throw new Error("--text est obligatoire (la phrase du mème).");
   const style = opts.style || "bande";
@@ -372,7 +445,8 @@ async function render(opts) {
   fs.mkdirSync(cache, { recursive: true });
 
   let input, meta = {};
-  if (opts.file) input = opts.file;
+  if (shared.input) ({ input, meta } = shared);
+  else if (opts.file) input = opts.file;
   else if (opts.url) input = await download(opts.url, path.join(cache, slug(opts.url) + ".mp4"));
   else if (opts.id) {
     meta = await lookup(opts.id);
@@ -380,15 +454,39 @@ async function render(opts) {
       : await download(meta.hd, path.join(cache, meta.id + "-hd.mp4"));
   }
   else throw new Error("Donne --id, --file ou --url.");
-  const info = await probe(input);
+  Object.assign(shared, { input, meta });
+  let info = await probe(input);
 
+  let peak = opts.peak != null ? +opts.peak : null;
   let start = opts.start != null ? +opts.start : null, dur = opts.dur != null ? +opts.dur : null;
+  if (start == null && peak != null) start = Math.max(0, peak - GUIDE.peakAt);
   if (start == null) { // pas de coupe donnée : on cherche le moment fort nous-mêmes
     const a = analyse(await motionCurve(input), info.dur, dur || GUIDE.defDur, await sceneCuts(input));
     if (a) { start = a.start; dur = dur || a.dur; log(`Moment fort détecté à ${a.tPeak}s → début ${a.start}s`); }
   }
   start = clamp(start || 0, 0, Math.max(0, info.dur - 1));
   dur = clamp(dur || GUIDE.defDur, 1, info.dur - start);
+
+  const srcStart = start, srcDur = dur;
+  let montage;
+  const piq = opts.piquant === true || opts.piquant === "true";
+  if (piq) {
+    if (peak == null) throw new Error("--piquant demande --peak <seconde du moment fort dans la source>.");
+    const effets = list(opts.effets).length ? list(opts.effets) : ["ralenti", "zoom", "secousse", "flash"];
+    const bad = effets.find((e) => !EFFETS.includes(e));
+    if (bad) throw new Error(`Effet inconnu : ${bad} (choix : ${EFFETS.join(", ")})`);
+    const son = opts.son || "boom";
+    if (son !== "aucun" && !SONS[son]) throw new Error(`Son inconnu : ${son} (choix : ${Object.keys(SONS).join(", ")}, aucun)`);
+    if (!shared.montage) {
+      const [rw, rh] = style === "plein" ? [W, H] : (opts.crop && opts.crop !== "none" ? opts.crop : info.w > info.h ? "1:1" : `${info.w}:${info.h}`).split(":").map(Number);
+      const ratio = rw / rh, h = Math.min(H, Math.round(W / ratio / 2) * 2), w = Math.round(h * ratio / 2) * 2;
+      shared.montage = { effets, son, ...await piquant(input, info, { start, dur, peak, ratio, w, h, effets, son,
+        fx: +(opts.fx ?? 0.5), fy: +(opts.fy ?? 0.5), cadre: +(opts.cadre ?? 0.5), out: path.join(cache, `montage-${process.pid}.mp4`) }) };
+    }
+    montage = shared.montage;
+    input = montage.file; info = await probe(input); start = 0; dur = Math.min(montage.dur, info.dur);
+    opts = { ...opts, crop: "none" };
+  }
 
   const warn = [];
   if (dur < GUIDE.minDur || dur > GUIDE.maxDur) warn.push(`durée ${round(dur, 1)}s hors du guide (${GUIDE.minDur} à ${GUIDE.maxDur}s)`);
@@ -444,10 +542,11 @@ async function render(opts) {
   await run("ffmpeg", args);
   fs.rmSync(tmp, { recursive: true, force: true });
 
-  const result = { file: outFile, text, chars: text.length, start: round(start, 2), dur: round(dur, 2), style,
+  const result = { file: outFile, text, chars: text.length, lang: opts.lang, start: round(srcStart, 2), srcDur: round(srcDur, 2), dur: round(dur, 2), style,
+    montage: montage && { effets: montage.effets, son: montage.son, peak, impact: round(montage.hit, 2) },
     source: meta.source || "fichier", id: meta.id, credit: meta.credit, page: meta.page, license: meta.license, title: meta.title,
     // À mettre dans la description du post (obligatoire pour les vidéos YouTube Creative Commons).
-    attribution: meta.source === "YouTube" ? `Vidéo : « ${meta.title} » par ${meta.credit} (${meta.page}), licence CC BY` : undefined,
+    attribution: meta.source === "YouTube" ? (opts.lang === "en" ? `Video: "${meta.title}" by ${meta.credit} (${meta.page}), CC BY license` : `Vidéo : « ${meta.title} » par ${meta.credit} (${meta.page}), licence CC BY`) : undefined,
     warnings: warn };
   fs.writeFileSync(outFile.replace(/\.mp4$/i, "") + ".json", JSON.stringify(result, null, 2));
   log(`→ ${outFile}`);
@@ -475,6 +574,9 @@ const HELP = `Clip Studio (ligne de commande)
   scout   --q "dog jumping" [--q ...] [--n 6] [--sources youtube,pixabay,pexels] [--out dossier]
   render  (--id px123 | --id ytVIDEOID | --file video.mp4 | --url https://...) --text "phrase"
           [--start s] [--dur 7-12] [--style bande|plein] [--crop 4:3|1:1|none] [--x 0-1] [--out f.mp4]
+          [--text-en "phrase en anglais"]   (donne f-fr.mp4 et f-en.mp4)
+          [--piquant --peak s] [--fx 0-1 --fy 0-1] [--cadre 0-1]
+          [--effets ralenti,zoom,secousse,flash,arret] [--son boom|ding|pop|aucun]
   analyse --file video.mp4          (moment fort d'un fichier local)
   request demandes/x.json [--out dossier]
 Clés : PEXELS_API_KEY, PIXABAY_API_KEY`;
