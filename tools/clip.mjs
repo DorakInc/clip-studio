@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const W = 1080, H = 1920, FPS = 30;
-const GUIDE = { minDur: 7, maxDur: 12, defDur: 9, peakAt: 3, minChars: 70, maxChars: 100 };
+const GUIDE = { minDur: 7, maxDur: 12, defDur: 9, peakAt: 3, minChars: 70, maxChars: 100, maxCharsEn: 40 }; // anglais : le moins de texte possible
 
 // Requêtes d'action par défaut : on cherche ce qui se passe, pas un sujet.
 const ACTION_QUERIES = [
@@ -375,7 +375,7 @@ const EFFETS = ["ralenti", "zoom", "secousse", "flash", "arret"];
 
 // Monte le clip autour du moment fort : ralenti juste avant, puis zoom sec, secousse, flash et son à l'impact.
 // peak = seconde du moment fort dans la source; fx, fy = position du sujet dans l'image source (0 à 1).
-async function piquant(input, info, { start, dur, peak, ratio, w, h, fx, fy, cadre, effets, son, out }) {
+async function piquant(input, info, { start, dur, peak, ratio, w, h, fx, fy, cadre, zoom, effets, son, out }) {
   const on = (e) => effets.includes(e);
   const P = peak - start;
   if (P < 0.8 || P > dur - 0.5) throw new Error(`Le moment fort (${peak}s) doit tomber dans la coupe, entre ${round(start + 0.8)}s et ${round(start + dur - 0.5)}s.`);
@@ -401,8 +401,10 @@ async function piquant(input, info, { start, dur, peak, ratio, w, h, fx, fy, cad
   });
   F.push(`${vs.join("")}concat=n=${n}:v=1:a=0[vc]`, `${as.join("")}concat=n=${n}:v=0:a=1[ac]`);
   const T = `(on/${FPS})`;
+  // Le zoom reste presque nul avant l'impact : on doit voir ce qui cause le punch (la pente, l'obstacle).
+  const zPre = round(1 + (zoom - 1) * 0.15, 3);
   const z = on("zoom")
-    ? `if(lt(${T},${P - slow}),1,if(lt(${T},${hit}),1+0.12*(${T}-${P - slow})/${Math.max(slow * 2, 0.01)},if(lt(${T},${back}),1.12+0.33*min(1,(${T}-${hit})/0.1),max(1,1.45-0.45*(${T}-${back})/0.35))))`
+    ? `if(lt(${T},${P - slow}),1,if(lt(${T},${hit}),1+${round(zPre - 1, 3)}*(${T}-${P - slow})/${Math.max(slow * 2, 0.01)},if(lt(${T},${back}),${zPre}+${round(zoom - zPre, 3)}*min(1,(${T}-${hit})/0.1),max(1,${zoom}-${round(zoom - 1, 3)}*(${T}-${back})/0.35))))`
     : on("secousse") ? `if(between(${T},${hit},${back}),1.08,1)` : "1";
   const shake = (f) => on("secousse") ? `+if(gte(${T},${hit}),iw*0.022*sin(${f}*(${T}-${hit}))*exp(-6*(${T}-${hit})),0)` : "";
   const post = [
@@ -481,7 +483,8 @@ async function renderOne(opts, shared = {}) {
       const [rw, rh] = style === "plein" ? [W, H] : (opts.crop && opts.crop !== "none" ? opts.crop : info.w > info.h ? "1:1" : `${info.w}:${info.h}`).split(":").map(Number);
       const ratio = rw / rh, h = Math.min(H, Math.round(W / ratio / 2) * 2), w = Math.round(h * ratio / 2) * 2;
       shared.montage = { effets, son, ...await piquant(input, info, { start, dur, peak, ratio, w, h, effets, son,
-        fx: +(opts.fx ?? 0.5), fy: +(opts.fy ?? 0.5), cadre: +(opts.cadre ?? 0.5), out: path.join(cache, `montage-${process.pid}.mp4`) }) };
+        fx: +(opts.fx ?? 0.5), fy: +(opts.fy ?? 0.5), cadre: +(opts.cadre ?? 0.5),
+        zoom: clamp(+(opts.zoom ?? 1.25), 1, 2), out: path.join(cache, `montage-${process.pid}.mp4`) }) };
     }
     montage = shared.montage;
     input = montage.file; info = await probe(input); start = 0; dur = Math.min(montage.dur, info.dur);
@@ -490,7 +493,9 @@ async function renderOne(opts, shared = {}) {
 
   const warn = [];
   if (dur < GUIDE.minDur || dur > GUIDE.maxDur) warn.push(`durée ${round(dur, 1)}s hors du guide (${GUIDE.minDur} à ${GUIDE.maxDur}s)`);
-  if (text.length < GUIDE.minChars || text.length > GUIDE.maxChars) warn.push(`phrase de ${text.length} caractères (guide : ${GUIDE.minChars} à ${GUIDE.maxChars})`);
+  if (opts.lang === "en") {
+    if (text.length > GUIDE.maxCharsEn) warn.push(`texte anglais de ${text.length} caractères (maximum conseillé : ${GUIDE.maxCharsEn})`);
+  } else if (text.length < GUIDE.minChars || text.length > GUIDE.maxChars) warn.push(`phrase de ${text.length} caractères (guide : ${GUIDE.minChars} à ${GUIDE.maxChars})`);
   warn.forEach((w) => log("! " + w));
 
   const font = opts.font || findFont(style);
@@ -506,7 +511,7 @@ async function renderOne(opts, shared = {}) {
 
   if (style === "bande") {
     // Fond blanc, phrase noire en haut, clip en dessous (format mème classique).
-    const size = +(opts.size || 62), lh = Math.round(size * 1.25), maxW = W - 120;
+    const size = +(opts.size || (text.length <= GUIDE.maxCharsEn ? 84 : 62)), lh = Math.round(size * 1.25), maxW = W - 120;
     const lines = wrap(text, size, maxW, condensed);
     const textH = lines.length * lh;
     const crop = opts.crop || (info.w > info.h ? "4:3" : "none");
@@ -575,7 +580,7 @@ const HELP = `Clip Studio (ligne de commande)
   render  (--id px123 | --id ytVIDEOID | --file video.mp4 | --url https://...) --text "phrase"
           [--start s] [--dur 7-12] [--style bande|plein] [--crop 4:3|1:1|none] [--x 0-1] [--out f.mp4]
           [--text-en "phrase en anglais"]   (donne f-fr.mp4 et f-en.mp4)
-          [--piquant --peak s] [--fx 0-1 --fy 0-1] [--cadre 0-1]
+          [--piquant --peak s] [--fx 0-1 --fy 0-1] [--cadre 0-1] [--zoom 1-2]
           [--effets ralenti,zoom,secousse,flash,arret] [--son boom|ding|pop|aucun]
   analyse --file video.mp4          (moment fort d'un fichier local)
   request demandes/x.json [--out dossier]
