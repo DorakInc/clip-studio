@@ -50,7 +50,7 @@ La méthode : on part d'un clip où il se passe vraiment quelque chose, puis on 
      --text "moi quand …" --text-en "it's not that high" --out memes/velo.mp4
    ```
    Donne `velo-fr.mp4` et `velo-en.mp4`. `--peak` est la seconde du moment fort dans la source, `--fx`/`--fy` la position du sujet dans l'image (0 à 1).
-   Le texte anglais doit être le plus court possible (40 caractères au plus); il s'affiche alors plus gros.
+   Le texte anglais suit le guide approuvé : 6 à 10 mots, 55 caractères au plus, 2 lignes, un seul détail drôle.
    On doit voir ce qui cause le punch (pente, obstacle) : garde un plan large avant l'impact (`--crop 4:3` ou `16:9`, `--zoom 1.25`).
    Effets (`--effets`) : `ralenti` juste avant, puis `zoom` sec, `secousse`, `flash` et, au choix, `arret` (arrêt sur image en noir et blanc). Son (`--son`) : `boom`, `ding`, `pop` ou `aucun`, tous fabriqués par ffmpeg, donc sans droits d'auteur.
 

@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const W = 1080, H = 1920, FPS = 30;
-const GUIDE = { minDur: 7, maxDur: 12, defDur: 9, peakAt: 3, minChars: 70, maxChars: 100, maxCharsEn: 40 }; // anglais : le moins de texte possible
+const GUIDE = { minDur: 7, maxDur: 12, defDur: 9, peakAt: 3, minChars: 70, maxChars: 100, minWordsEn: 5, maxWordsEn: 10, maxCharsEn: 55 }; // anglais : 6 à 10 mots (5 pour une citation), 2 lignes
 
 // Requêtes d'action par défaut : on cherche ce qui se passe, pas un sujet.
 const ACTION_QUERIES = [
@@ -494,7 +494,9 @@ async function renderOne(opts, shared = {}) {
   const warn = [];
   if (dur < GUIDE.minDur || dur > GUIDE.maxDur) warn.push(`durée ${round(dur, 1)}s hors du guide (${GUIDE.minDur} à ${GUIDE.maxDur}s)`);
   if (opts.lang === "en") {
-    if (text.length > GUIDE.maxCharsEn) warn.push(`texte anglais de ${text.length} caractères (maximum conseillé : ${GUIDE.maxCharsEn})`);
+    const words = text.split(/\s+/).length;
+    if (words < GUIDE.minWordsEn || words > GUIDE.maxWordsEn || text.length > GUIDE.maxCharsEn)
+      warn.push(`texte anglais de ${words} mots et ${text.length} caractères (guide : 6 à ${GUIDE.maxWordsEn} mots, ${GUIDE.maxCharsEn} caractères au plus)`);
   } else if (text.length < GUIDE.minChars || text.length > GUIDE.maxChars) warn.push(`phrase de ${text.length} caractères (guide : ${GUIDE.minChars} à ${GUIDE.maxChars})`);
   warn.forEach((w) => log("! " + w));
 
@@ -511,7 +513,10 @@ async function renderOne(opts, shared = {}) {
 
   if (style === "bande") {
     // Fond blanc, phrase noire en haut, clip en dessous (format mème classique).
-    const size = +(opts.size || (text.length <= GUIDE.maxCharsEn ? 84 : 62)), lh = Math.round(size * 1.25), maxW = W - 120;
+    const maxW = W - 120;
+    // Texte court : la plus grande taille qui tient sur 2 lignes.
+    const fit = text.length <= GUIDE.maxCharsEn ? [84, 78, 72, 66].find((z) => wrap(text, z, maxW, condensed).length <= 2) : null;
+    const size = +(opts.size || fit || 62), lh = Math.round(size * 1.25);
     const lines = wrap(text, size, maxW, condensed);
     const textH = lines.length * lh;
     const crop = opts.crop || (info.w > info.h ? "4:3" : "none");
